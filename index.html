@@ -6,43 +6,37 @@
   <title>Voiture C3 BLE</title>
   <style>
     body { margin: 0; background: #121212; color: #fff; font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: 100vh; padding: 18px; box-sizing: border-box; }
-    button { border: none; border-radius: 14px; color: #fff; background: #1f2937; font-size: 17px; font-weight: bold; touch-action: none; user-select: none; }
+    button { border: none; border-radius: 14px; color: #fff; background: #1f2937; font-size: 15px; font-weight: bold; touch-action: none; user-select: none; }
     button:active { background: #0284c7; }
-    #connectBtn { padding: 12px 22px; border-radius: 999px; background: #0284c7; }
+    #connectBtn { padding: 12px 22px; border-radius: 999px; background: #0284c7; font-size: 16px; }
     #connectBtn.ok { background: #16a34a; }
     .panel { width: 100%; max-width: 320px; background: #1c1c1c; border-radius: 14px; padding: 12px 16px; text-align: center; box-sizing: border-box; }
-    .pad { display: grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 74px); gap: 10px; }
-    .stop { background: #dc2626; }
+    #zone { width: 220px; height: 220px; border-radius: 50%; background: #1c1c1c; border: 3px solid #0284c7; position: relative; touch-action: none; }
+    #stick { width: 72px; height: 72px; border-radius: 50%; background: #0284c7; position: absolute; left: 74px; top: 74px; pointer-events: none; }
     .row { display: flex; gap: 10px; width: 100%; max-width: 320px; }
-    .row button { flex: 1; padding: 14px 8px; font-size: 15px; }
+    .row button { flex: 1; padding: 14px 8px; }
+    .stop { background: #dc2626; }
     input[type=range] { width: 100%; margin-top: 8px; }
   </style>
 </head>
 <body>
   <button id="connectBtn" onclick="connectBLE()">Connecter Voiture_C3_BLE</button>
 
-  <div class="panel">Obstacle : <strong id="dist">-- cm</strong></div>
+  <div class="panel">
+    Obstacle : <strong id="dist">-- cm</strong> · Gaz/Dir : <strong id="xy">0 / 0</strong>
+  </div>
 
   <div class="panel">
-    Vitesse : <strong id="spd">190</strong> / 255
-    <input type="range" min="100" max="255" value="190" oninput="setSpeed(this.value)">
+    Vitesse max : <strong id="spd">210</strong> / 255
+    <input type="range" min="100" max="255" value="210" oninput="setSpeed(this.value)">
   </div>
 
-  <div class="pad">
-    <div></div>
-    <button data-cmd="1">▲</button>
-    <div></div>
-    <button data-cmd="3">◀</button>
-    <button class="stop" onclick="sendByte(0)">STOP</button>
-    <button data-cmd="4">▶</button>
-    <div></div>
-    <button data-cmd="2">▼</button>
-    <div></div>
-  </div>
+  <div id="zone"><div id="stick"></div></div>
 
   <div class="row">
     <button onclick="sendByte(6)">- Vitesse</button>
     <button onclick="sendByte(7)">Auto</button>
+    <button class="stop" onclick="resetStick()">STOP</button>
     <button onclick="sendByte(5)">+ Vitesse</button>
   </div>
 
@@ -51,8 +45,15 @@
     const RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
+    const zone = document.getElementById("zone");
+    const stick = document.getElementById("stick");
+    const maxRadius = 74;
+
     let rxChar = null;
+    let activePointer = null;
     let holdTimer = null;
+    let gaz = 0;
+    let direction = 0;
 
     async function connectBLE() {
       const device = await navigator.bluetooth.requestDevice({
@@ -75,16 +76,15 @@
       btn.classList.add("ok");
 
       device.addEventListener("gattserverdisconnected", () => {
-        stopHold();
+        stopTimer();
         rxChar = null;
         btn.textContent = "Connecter Voiture_C3_BLE";
         btn.classList.remove("ok");
       });
     }
 
-    function sendByte(command_byte) {
+    function writePayload(payload) {
       if (!rxChar) return;
-      const payload = new Uint8Array([command_byte & 0xff]);
       if (rxChar.writeValueWithoutResponse) {
         rxChar.writeValueWithoutResponse(payload).catch(() => {});
       } else {
@@ -92,34 +92,84 @@
       }
     }
 
+    function sendByte(command_byte) {
+      writePayload(new Uint8Array([command_byte & 0xff]));
+    }
+
+    function sendJoystick(g, d) {
+      writePayload(new Int8Array([g, d]));
+    }
+
     function setSpeed(val) {
       document.getElementById("spd").textContent = val;
       sendByte(Number(val));
     }
 
-    function startHold(command_byte) {
-      stopHold();
-      sendByte(command_byte);
-      holdTimer = setInterval(() => sendByte(command_byte), 100);
-    }
-
-    function stopHold() {
+    function stopTimer() {
       if (holdTimer) {
         clearInterval(holdTimer);
         holdTimer = null;
       }
+    }
+
+    function updateStick(clientX, clientY) {
+      const rect = zone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+
+      stick.style.left = (maxRadius + dx) + "px";
+      stick.style.top = (maxRadius + dy) + "px";
+
+      direction = Math.round((dx / maxRadius) * 100);
+      gaz = Math.round((-dy / maxRadius) * 100);
+
+      if (Math.abs(direction) < 8) direction = 0;
+      if (Math.abs(gaz) < 8) gaz = 0;
+
+      document.getElementById("xy").textContent = gaz + " / " + direction;
+    }
+
+    function resetStick() {
+      activePointer = null;
+      stopTimer();
+      gaz = 0;
+      direction = 0;
+      stick.style.left = maxRadius + "px";
+      stick.style.top = maxRadius + "px";
+      document.getElementById("xy").textContent = "0 / 0";
       sendByte(0);
     }
 
-    document.querySelectorAll("[data-cmd]").forEach((btn) => {
-      const command_byte = Number(btn.dataset.cmd);
-      btn.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        startHold(command_byte);
-      });
-      btn.addEventListener("pointerup", stopHold);
-      btn.addEventListener("pointercancel", stopHold);
-      btn.addEventListener("pointerleave", stopHold);
+    zone.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      activePointer = e.pointerId;
+      zone.setPointerCapture(e.pointerId);
+      updateStick(e.clientX, e.clientY);
+      sendJoystick(gaz, direction);
+      stopTimer();
+      holdTimer = setInterval(() => sendJoystick(gaz, direction), 80);
+    });
+
+    zone.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== activePointer) return;
+      updateStick(e.clientX, e.clientY);
+    });
+
+    zone.addEventListener("pointerup", (e) => {
+      if (e.pointerId === activePointer) resetStick();
+    });
+
+    zone.addEventListener("pointercancel", (e) => {
+      if (e.pointerId === activePointer) resetStick();
     });
   </script>
 </body>
