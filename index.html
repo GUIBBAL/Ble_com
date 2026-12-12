@@ -1,0 +1,126 @@
+<!DOCTYPE HTML>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Voiture C3 BLE</title>
+  <style>
+    body { margin: 0; background: #121212; color: #fff; font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: 100vh; padding: 18px; box-sizing: border-box; }
+    button { border: none; border-radius: 14px; color: #fff; background: #1f2937; font-size: 17px; font-weight: bold; touch-action: none; user-select: none; }
+    button:active { background: #0284c7; }
+    #connectBtn { padding: 12px 22px; border-radius: 999px; background: #0284c7; }
+    #connectBtn.ok { background: #16a34a; }
+    .panel { width: 100%; max-width: 320px; background: #1c1c1c; border-radius: 14px; padding: 12px 16px; text-align: center; box-sizing: border-box; }
+    .pad { display: grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 74px); gap: 10px; }
+    .stop { background: #dc2626; }
+    .row { display: flex; gap: 10px; width: 100%; max-width: 320px; }
+    .row button { flex: 1; padding: 14px 8px; font-size: 15px; }
+    input[type=range] { width: 100%; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <button id="connectBtn" onclick="connectBLE()">Connecter Voiture_C3_BLE</button>
+
+  <div class="panel">Obstacle : <strong id="dist">-- cm</strong></div>
+
+  <div class="panel">
+    Vitesse : <strong id="spd">190</strong> / 255
+    <input type="range" min="100" max="255" value="190" oninput="setSpeed(this.value)">
+  </div>
+
+  <div class="pad">
+    <div></div>
+    <button data-cmd="1">▲</button>
+    <div></div>
+    <button data-cmd="3">◀</button>
+    <button class="stop" onclick="sendByte(0)">STOP</button>
+    <button data-cmd="4">▶</button>
+    <div></div>
+    <button data-cmd="2">▼</button>
+    <div></div>
+  </div>
+
+  <div class="row">
+    <button onclick="sendByte(6)">- Vitesse</button>
+    <button onclick="sendByte(7)">Auto</button>
+    <button onclick="sendByte(5)">+ Vitesse</button>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+    let rxChar = null;
+    let holdTimer = null;
+
+    async function connectBLE() {
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [{ name: "Voiture_C3_BLE" }],
+        optionalServices: [SERVICE_UUID]
+      });
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      rxChar = await service.getCharacteristic(RX_UUID);
+      const txChar = await service.getCharacteristic(TX_UUID);
+
+      await txChar.startNotifications();
+      txChar.addEventListener("characteristicvaluechanged", (e) => {
+        const cm = e.target.value.getUint8(0);
+        document.getElementById("dist").textContent = cm + " cm";
+      });
+
+      const btn = document.getElementById("connectBtn");
+      btn.textContent = "Connecte";
+      btn.classList.add("ok");
+
+      device.addEventListener("gattserverdisconnected", () => {
+        stopHold();
+        rxChar = null;
+        btn.textContent = "Connecter Voiture_C3_BLE";
+        btn.classList.remove("ok");
+      });
+    }
+
+    function sendByte(command_byte) {
+      if (!rxChar) return;
+      const payload = new Uint8Array([command_byte & 0xff]);
+      if (rxChar.writeValueWithoutResponse) {
+        rxChar.writeValueWithoutResponse(payload).catch(() => {});
+      } else {
+        rxChar.writeValue(payload).catch(() => {});
+      }
+    }
+
+    function setSpeed(val) {
+      document.getElementById("spd").textContent = val;
+      sendByte(Number(val));
+    }
+
+    function startHold(command_byte) {
+      stopHold();
+      sendByte(command_byte);
+      holdTimer = setInterval(() => sendByte(command_byte), 100);
+    }
+
+    function stopHold() {
+      if (holdTimer) {
+        clearInterval(holdTimer);
+        holdTimer = null;
+      }
+      sendByte(0);
+    }
+
+    document.querySelectorAll("[data-cmd]").forEach((btn) => {
+      const command_byte = Number(btn.dataset.cmd);
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        startHold(command_byte);
+      });
+      btn.addEventListener("pointerup", stopHold);
+      btn.addEventListener("pointercancel", stopHold);
+      btn.addEventListener("pointerleave", stopHold);
+    });
+  </script>
+</body>
+</html>
